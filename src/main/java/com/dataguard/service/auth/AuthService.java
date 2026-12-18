@@ -19,6 +19,7 @@ import com.dataguard.exception.DuplicateResourceException;
 import com.dataguard.repository.UserRepository;
 import com.dataguard.security.CustomUserDetailsService;
 import com.dataguard.security.JwtService;
+import com.dataguard.service.audit.AuditLogService;
 
 @Service
 @Transactional
@@ -29,6 +30,7 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final CustomUserDetailsService userDetailsService;
     private final JwtService jwtService;
+    private final AuditLogService auditLogService;
     private final long tokenExpiration;
 
     public AuthService(
@@ -37,6 +39,7 @@ public class AuthService {
             AuthenticationManager authenticationManager,
             CustomUserDetailsService userDetailsService,
             JwtService jwtService,
+            AuditLogService auditLogService,
             @Value("${app.jwt.expiration}") long tokenExpiration) {
 
         this.userRepository = userRepository;
@@ -44,6 +47,7 @@ public class AuthService {
         this.authenticationManager = authenticationManager;
         this.userDetailsService = userDetailsService;
         this.jwtService = jwtService;
+        this.auditLogService = auditLogService;
         this.tokenExpiration = tokenExpiration;
     }
 
@@ -69,6 +73,15 @@ public class AuthService {
         user.setEnabled(true);
 
         User savedUser = userRepository.save(user);
+
+        auditLogService.logActivity(
+                savedUser.getEmail(),
+                "USER_REGISTERED",
+                "New user registered: " + savedUser.getName(),
+                "USER",
+                savedUser.getId(),
+                null
+        );
 
         UserDetails userDetails =
                 userDetailsService.loadUserByUsername(savedUser.getEmail());
@@ -101,6 +114,15 @@ public class AuthService {
                 userDetailsService.loadUserByUsername(email);
 
         String token = jwtService.generateToken(userDetails);
+
+        auditLogService.logActivity(
+                email,
+                "USER_LOGIN_SUCCESS",
+                "User logged in successfully",
+                "USER",
+                user.getId(),
+                null
+        );
 
         return createAuthResponse(token, user);
     }

@@ -29,6 +29,8 @@ import com.dataguard.repository.QuarantinedRecordRepository;
 import com.dataguard.repository.QualityScanRepository;
 import com.dataguard.repository.UserRepository;
 
+import com.dataguard.service.audit.AuditLogService;
+
 @Service
 public class CleaningService {
 
@@ -36,6 +38,7 @@ public class CleaningService {
     private final QuarantinedRecordRepository quarantinedRecordRepository;
     private final QualityScanRepository qualityScanRepository;
     private final UserRepository userRepository;
+    private final AuditLogService auditLogService;
 
     @Value("${app.datasource.upload-dir:uploads}")
     private String uploadDirectory;
@@ -44,12 +47,14 @@ public class CleaningService {
             CleaningJobRepository cleaningJobRepository,
             QuarantinedRecordRepository quarantinedRecordRepository,
             QualityScanRepository qualityScanRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            AuditLogService auditLogService) {
 
         this.cleaningJobRepository = cleaningJobRepository;
         this.quarantinedRecordRepository = quarantinedRecordRepository;
         this.qualityScanRepository = qualityScanRepository;
         this.userRepository = userRepository;
+        this.auditLogService = auditLogService;
     }
 
     // START DATA CLEANING
@@ -83,6 +88,15 @@ public class CleaningService {
         job.setStartedAt(LocalDateTime.now());
 
         job = cleaningJobRepository.save(job);
+
+        auditLogService.logActivity(
+                email,
+                "CLEANING_STARTED",
+                "Started data cleaning for quality scan ID: " + qualityScanId,
+                "CLEANING_JOB",
+                job.getId(),
+                null
+        );
 
         try {
 
@@ -145,7 +159,21 @@ public class CleaningService {
             job.setStatus(CleaningJobStatus.COMPLETED);
             job.setCompletedAt(LocalDateTime.now());
 
-            return cleaningJobRepository.save(job);
+            CleaningJob savedJob = cleaningJobRepository.save(job);
+
+            auditLogService.logActivity(
+                    email,
+                    "CLEANING_COMPLETED",
+                    "Data cleaning completed. Total records: "
+                            + (rows.size() - 1)
+                            + ", cleaned records: " + cleanedCount
+                            + ", quarantined records: " + quarantinedCount,
+                    "CLEANING_JOB",
+                    savedJob.getId(),
+                    null
+            );
+
+            return savedJob;
 
         } catch (Exception exception) {
 
@@ -153,6 +181,17 @@ public class CleaningService {
             job.setCompletedAt(LocalDateTime.now());
 
             cleaningJobRepository.save(job);
+
+            auditLogService.logActivity(
+                    email,
+                    "CLEANING_FAILED",
+                    "Data cleaning failed for quality scan ID: "
+                            + qualityScanId
+                            + ". Reason: " + exception.getMessage(),
+                    "CLEANING_JOB",
+                    job.getId(),
+                    null
+            );
 
             throw new IllegalStateException(
                     "Data cleaning failed", exception);

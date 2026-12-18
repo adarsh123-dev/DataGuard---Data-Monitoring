@@ -21,6 +21,8 @@ import com.dataguard.repository.QualityIssueRepository;
 import com.dataguard.repository.QualityScanRepository;
 import com.dataguard.repository.UserRepository;
 
+import com.dataguard.service.audit.AuditLogService;
+
 @Service
 public class QualityScanService {
 
@@ -29,19 +31,22 @@ public class QualityScanService {
     private final QualityIssueRepository qualityIssueRepository;
     private final UserRepository userRepository;
     private final DataQualityScannerService scannerService;
+    private final AuditLogService auditLogService;
 
     public QualityScanService(
             DataSourceRepository dataSourceRepository,
             QualityScanRepository qualityScanRepository,
             QualityIssueRepository qualityIssueRepository,
             UserRepository userRepository,
-            DataQualityScannerService scannerService) {
+            DataQualityScannerService scannerService,
+            AuditLogService auditLogService) {
 
         this.dataSourceRepository = dataSourceRepository;
         this.qualityScanRepository = qualityScanRepository;
         this.qualityIssueRepository = qualityIssueRepository;
         this.userRepository = userRepository;
         this.scannerService = scannerService;
+        this.auditLogService = auditLogService;
     }
 
     // Start quality scan
@@ -78,7 +83,16 @@ public class QualityScanService {
         scan.setStatus(QualityScanStatus.PROCESSING);
         scan.setStartedAt(LocalDateTime.now());
 
-        qualityScanRepository.save(scan);
+        scan = qualityScanRepository.save(scan);
+
+        auditLogService.logActivity(
+                email,
+                "QUALITY_SCAN_STARTED",
+                "Started quality scan for data source: " + dataSource.getName(),
+                "QUALITY_SCAN",
+                scan.getId(),
+                null
+        );
 
         try {
 
@@ -204,7 +218,21 @@ public class QualityScanService {
             scan.setStatus(QualityScanStatus.COMPLETED);
             scan.setCompletedAt(LocalDateTime.now());
 
-            return qualityScanRepository.save(scan);
+            QualityScan savedScan = qualityScanRepository.save(scan);
+
+            auditLogService.logActivity(
+                    email,
+                    "QUALITY_SCAN_COMPLETED",
+                    "Quality scan completed. Total records: " + totalRecords
+                            + ", valid records: " + validRecords
+                            + ", invalid records: " + invalidRecords
+                            + ", total issues: " + issues.size(),
+                    "QUALITY_SCAN",
+                    savedScan.getId(),
+                    null
+            );
+
+            return savedScan;
 
         } catch (Exception exception) {
 
@@ -212,6 +240,17 @@ public class QualityScanService {
             scan.setCompletedAt(LocalDateTime.now());
 
             qualityScanRepository.save(scan);
+
+            auditLogService.logActivity(
+                    email,
+                    "QUALITY_SCAN_FAILED",
+                    "Quality scan failed for data source: "
+                            + dataSource.getName()
+                            + ". Reason: " + exception.getMessage(),
+                    "QUALITY_SCAN",
+                    scan.getId(),
+                    null
+            );
 
             throw new IllegalStateException(
                     "Quality scan failed: " + exception.getMessage(),

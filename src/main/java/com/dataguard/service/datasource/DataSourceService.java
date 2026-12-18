@@ -21,6 +21,8 @@ import com.dataguard.exception.DataSourceNotFoundException;
 import com.dataguard.repository.DataSourceRepository;
 import com.dataguard.repository.UserRepository;
 
+import com.dataguard.service.audit.AuditLogService;
+
 @Service
 @Transactional
 public class DataSourceService {
@@ -31,6 +33,7 @@ public class DataSourceService {
     private final CredentialEncryptionService encryptionService;
     private final DatabaseConnectionService databaseConnectionService;
     private final ApiConnectionService apiConnectionService;
+    private final AuditLogService auditLogService;
 
     public DataSourceService(
             DataSourceRepository dataSourceRepository,
@@ -38,7 +41,8 @@ public class DataSourceService {
             FileUploadService fileUploadService,
             CredentialEncryptionService encryptionService,
             DatabaseConnectionService databaseConnectionService,
-            ApiConnectionService apiConnectionService) {
+            ApiConnectionService apiConnectionService,
+            AuditLogService auditLogService) {
 
         this.dataSourceRepository = dataSourceRepository;
         this.userRepository = userRepository;
@@ -46,6 +50,7 @@ public class DataSourceService {
         this.encryptionService = encryptionService;
         this.databaseConnectionService = databaseConnectionService;
         this.apiConnectionService = apiConnectionService;
+        this.auditLogService = auditLogService;
     }
 
     // Create MYSQL or REST API data source
@@ -107,6 +112,17 @@ public class DataSourceService {
 
         DataSource savedDataSource =
                 dataSourceRepository.save(dataSource);
+
+        // Audit log
+        auditLogService.logActivity(
+                email,
+                "DATA_SOURCE_CREATED",
+                "Created " + savedDataSource.getType()
+                        + " data source: " + savedDataSource.getName(),
+                "DATA_SOURCE",
+                savedDataSource.getId(),
+                null
+        );
 
         return mapToResponse(savedDataSource);
     }
@@ -180,6 +196,17 @@ public class DataSourceService {
         DataSource savedDataSource =
                 dataSourceRepository.save(dataSource);
 
+        // Audit log
+        auditLogService.logActivity(
+                email,
+                "DATA_SOURCE_UPLOADED",
+                "Uploaded " + type + " data source: "
+                        + savedDataSource.getName(),
+                "DATA_SOURCE",
+                savedDataSource.getId(),
+                null
+        );
+
         return mapToResponse(savedDataSource);
     }
 
@@ -215,7 +242,20 @@ public class DataSourceService {
         DataSource dataSource =
                 getOwnedDataSource(id, user.getId());
 
+        Long dataSourceId = dataSource.getId();
+        String dataSourceName = dataSource.getName();
+
         dataSourceRepository.delete(dataSource);
+
+        // Audit log
+        auditLogService.logActivity(
+                email,
+                "DATA_SOURCE_DELETED",
+                "Deleted data source: " + dataSourceName,
+                "DATA_SOURCE",
+                dataSourceId,
+                null
+        );
     }
 
     // Test external database or REST API connection
@@ -235,7 +275,8 @@ public class DataSourceService {
 
         } else if (dataSource.getType() == DataSourceType.REST_API) {
 
-        	response = apiConnectionService.testConnection(dataSource);
+            response = apiConnectionService.testConnection(dataSource);
+
         } else {
 
             throw new IllegalArgumentException(
@@ -252,6 +293,21 @@ public class DataSourceService {
         }
 
         dataSourceRepository.save(dataSource);
+
+        // Audit log
+        auditLogService.logActivity(
+                email,
+                response.success()
+                        ? "DATA_SOURCE_CONNECTION_SUCCESS"
+                        : "DATA_SOURCE_CONNECTION_FAILED",
+                "Connection test for data source: "
+                        + dataSource.getName()
+                        + " - "
+                        + (response.success() ? "Successful" : "Failed"),
+                "DATA_SOURCE",
+                dataSource.getId(),
+                null
+        );
 
         return response;
     }
