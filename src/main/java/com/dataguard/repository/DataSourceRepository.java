@@ -1,4 +1,3 @@
-
 package com.dataguard.repository;
 
 import java.util.List;
@@ -16,4 +15,6 @@ public interface DataSourceRepository
     Optional<DataSource> findByIdAndUserId(Long id, Long userId);
 
     boolean existsByNameAndUserId(String name, Long userId);
+
+    long countByUserId(Long userId);
 }
