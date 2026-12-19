@@ -27,6 +27,7 @@ public class AuthController {
         this.authService = authService;
     }
 
+    // Register new user
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(
             @Valid @RequestBody RegisterRequest request) {
@@ -38,6 +39,7 @@ public class AuthController {
                 .body(response);
     }
 
+    // Login existing user
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(
             @Valid @RequestBody LoginRequest request) {
@@ -47,12 +49,21 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
+    // Get currently authenticated user
     @GetMapping("/me")
     public ResponseEntity<UserResponse> getCurrentUser(
             @AuthenticationPrincipal UserDetails userDetails) {
 
+        if (userDetails == null) {
+            return ResponseEntity
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .build();
+        }
+
         UserResponse response =
-                authService.getCurrentUser(userDetails.getUsername());
+                authService.getCurrentUser(
+                        userDetails.getUsername()
+                );
 
         return ResponseEntity.ok(response);
     }

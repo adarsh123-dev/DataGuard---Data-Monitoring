@@ -9,6 +9,9 @@ import java.util.Set;
 
 import org.springframework.stereotype.Service;
 
+import com.dataguard.dto.datasource.QualityIssueResponse;
+import com.dataguard.dto.datasource.QualityScanDetailResponse;
+
 import com.dataguard.entity.DataSource;
 import com.dataguard.entity.DataSourceType;
 import com.dataguard.entity.QualityIssue;
@@ -96,7 +99,6 @@ public class QualityScanService {
 
         try {
 
-            // Read uploaded file
             List<String[]> records;
 
             if (dataSource.getType() == DataSourceType.CSV) {
@@ -133,7 +135,7 @@ public class QualityScanService {
                     scannerService.detectExtraSpaces(records)
             );
 
-            // Detect issues using column names
+            // Detect column-specific issues
             String[] headers = records.get(0);
 
             for (String header : headers) {
@@ -177,7 +179,7 @@ public class QualityScanService {
                 }
             }
 
-            // Save issues in database
+            // Save quality issues
             List<QualityIssue> qualityIssues = new ArrayList<>();
 
             Set<Integer> invalidRows = new HashSet<>();
@@ -203,9 +205,10 @@ public class QualityScanService {
 
             qualityIssueRepository.saveAll(qualityIssues);
 
-            // Calculate scan statistics
+            // Calculate statistics
             int totalRecords = records.size() - 1;
             int invalidRecords = invalidRows.size();
+
             int validRecords = Math.max(
                     0, totalRecords - invalidRecords
             );
@@ -270,5 +273,60 @@ public class QualityScanService {
                 .findAllByDataSourceUserIdOrderByCreatedAtDesc(
                         user.getId()
                 );
+    }
+
+    // Get individual quality scan details
+    public QualityScanDetailResponse getScanDetails(
+            Long scanId, String email) {
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("User not found"));
+
+        QualityScan scan = qualityScanRepository
+                .findByIdAndDataSourceUserId(scanId, user.getId())
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Quality scan not found"));
+
+        List<QualityIssueResponse> issues = qualityIssueRepository
+                .findAllByQualityScanId(scanId)
+                .stream()
+                .map(issue -> new QualityIssueResponse(
+                        issue.getId(),
+                        scanId,
+                        issue.getIssueType(),
+                        issue.getDescription(),
+                        issue.getRowNumber(),
+                        issue.getColumnName(),
+                        issue.getOriginalValue(),
+                        issue.getSeverity(),
+                        issue.getCreatedAt()
+                ))
+                .toList();
+
+        int totalRecords = scan.getTotalRecords() == null
+                ? 0 : scan.getTotalRecords();
+
+        int validRecords = scan.getValidRecords() == null
+                ? 0 : scan.getValidRecords();
+
+        double qualityScore = totalRecords == 0
+                ? 0.0
+                : (validRecords * 100.0) / totalRecords;
+
+        return new QualityScanDetailResponse(
+                scan.getId(),
+                scan.getDataSource().getId(),
+                scan.getStatus(),
+                scan.getTotalRecords(),
+                scan.getValidRecords(),
+                scan.getInvalidRecords(),
+                scan.getTotalIssues(),
+                Math.round(qualityScore * 100.0) / 100.0,
+                scan.getStartedAt(),
+                scan.getCompletedAt(),
+                scan.getCreatedAt(),
+                issues
+        );
     }
 }

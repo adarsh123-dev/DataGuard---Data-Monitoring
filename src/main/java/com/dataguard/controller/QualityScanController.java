@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.*;
 
 import com.dataguard.dto.datasource.QualityScanRequest;
 import com.dataguard.dto.datasource.QualityScanResponse;
+import com.dataguard.dto.datasource.QualityScanDetailResponse;
+
 import com.dataguard.entity.QualityScan;
 import com.dataguard.service.quality.QualityScanService;
 
@@ -58,6 +60,21 @@ public class QualityScanController {
                 .toList();
 
         return ResponseEntity.ok(responses);
+    }
+
+    // Get individual quality scan details
+    @GetMapping("/{scanId}")
+    public ResponseEntity<QualityScanDetailResponse> getScanDetails(
+            @PathVariable Long scanId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+
+        QualityScanDetailResponse response =
+                qualityScanService.getScanDetails(
+                        scanId,
+                        userDetails.getUsername()
+                );
+
+        return ResponseEntity.ok(response);
     }
 
     // Convert entity to response DTO

@@ -25,6 +25,12 @@ public class CustomUserDetailsService implements UserDetailsService {
                     new UsernameNotFoundException("User not found")
                 );
 
+        if (user.getRole() == null) {
+            throw new IllegalStateException(
+                    "User role is not configured"
+            );
+        }
+
         return org.springframework.security.core.userdetails.User
                 .withUsername(user.getEmail())
                 .password(user.getPassword())

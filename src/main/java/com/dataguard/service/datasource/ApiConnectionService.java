@@ -1,4 +1,3 @@
-
 package com.dataguard.service.datasource;
 
 import java.net.URI;
@@ -6,6 +5,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 
@@ -18,6 +19,20 @@ public class ApiConnectionService {
 
     private final HttpClient httpClient;
     private final CredentialEncryptionService encryptionService;
+
+    // Valid HTTP header-name characters (RFC token characters)
+    private static final Pattern HEADER_NAME_PATTERN =
+            Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
+
+    // Headers that should not be overridden by a custom API key
+    private static final Set<String> RESTRICTED_HEADERS = Set.of(
+            "host",
+            "content-length",
+            "connection",
+            "transfer-encoding",
+            "authorization",
+            "proxy-authorization"
+    );
 
     public ApiConnectionService(
             CredentialEncryptionService encryptionService) {
@@ -33,8 +48,7 @@ public class ApiConnectionService {
     public DataSourceTestResponse testConnection(DataSource dataSource) {
 
         if (dataSource == null ||
-                dataSource.getApiEndpoint() == null ||
-                dataSource.getApiEndpoint().isBlank()) {
+                isBlank(dataSource.getApiEndpoint())) {
 
             return new DataSourceTestResponse(
                     false,
@@ -44,12 +58,16 @@ public class ApiConnectionService {
 
         try {
 
-            URI uri = URI.create(dataSource.getApiEndpoint());
+            // Parse and validate endpoint
+            URI uri = URI.create(dataSource.getApiEndpoint().trim());
 
-            // Validate HTTPS endpoint
             if (!"https".equalsIgnoreCase(uri.getScheme())
                     || uri.getHost() == null
-                    || uri.getUserInfo() != null) {
+                    || uri.getHost().isBlank()
+                    || uri.getUserInfo() != null
+                    || uri.getFragment() != null
+                    || uri.getPort() > 65535
+                    || uri.getPort() == 0) {
 
                 return new DataSourceTestResponse(
                         false,
@@ -58,12 +76,13 @@ public class ApiConnectionService {
             }
 
             // Build HTTP request
-            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                    .uri(uri)
-                    .timeout(Duration.ofSeconds(10))
-                    .header("Accept", "application/json");
+            HttpRequest.Builder requestBuilder =
+                    HttpRequest.newBuilder()
+                            .uri(uri)
+                            .timeout(Duration.ofSeconds(10))
+                            .header("Accept", "application/json");
 
-            // Configure API authentication
+            // Determine authentication type
             ApiAuthType authType = dataSource.getApiAuthType();
 
             if (authType == null) {
@@ -82,9 +101,8 @@ public class ApiConnectionService {
                     String encryptedApiKey =
                             dataSource.getEncryptedApiAuthValue();
 
-                    if (apiKeyName == null || apiKeyName.isBlank()
-                            || encryptedApiKey == null
-                            || encryptedApiKey.isBlank()) {
+                    if (isBlank(apiKeyName) ||
+                            isBlank(encryptedApiKey)) {
 
                         return new DataSourceTestResponse(
                                 false,
@@ -92,18 +110,31 @@ public class ApiConnectionService {
                         );
                     }
 
+                    String headerName = apiKeyName.trim();
+
+                    // Validate header name
+                    if (!HEADER_NAME_PATTERN.matcher(headerName).matches()
+                            || RESTRICTED_HEADERS.contains(
+                                    headerName.toLowerCase())) {
+
+                        return new DataSourceTestResponse(
+                                false,
+                                "Invalid or restricted API key header name"
+                        );
+                    }
+
                     String apiKey =
                             encryptionService.decrypt(encryptedApiKey);
 
-                    if (apiKey == null || apiKey.isBlank()) {
+                    if (isBlank(apiKey)) {
+
                         return new DataSourceTestResponse(
                                 false,
                                 "API key is invalid"
                         );
                     }
 
-                    requestBuilder.header(apiKeyName.trim(), apiKey);
-
+                    requestBuilder.header(headerName, apiKey);
                     break;
 
                 case BEARER_TOKEN:
@@ -111,8 +142,7 @@ public class ApiConnectionService {
                     String encryptedToken =
                             dataSource.getEncryptedApiAuthValue();
 
-                    if (encryptedToken == null
-                            || encryptedToken.isBlank()) {
+                    if (isBlank(encryptedToken)) {
 
                         return new DataSourceTestResponse(
                                 false,
@@ -123,7 +153,8 @@ public class ApiConnectionService {
                     String token =
                             encryptionService.decrypt(encryptedToken);
 
-                    if (token == null || token.isBlank()) {
+                    if (isBlank(token)) {
+
                         return new DataSourceTestResponse(
                                 false,
                                 "Bearer token is invalid"
@@ -183,8 +214,13 @@ public class ApiConnectionService {
 
             return new DataSourceTestResponse(
                     false,
-                    "Unable to connect to the API endpoint. Please verify the endpoint and authentication details."
+                    "Unable to connect to the API endpoint. "
+                            + "Please verify the endpoint and authentication details."
             );
         }
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

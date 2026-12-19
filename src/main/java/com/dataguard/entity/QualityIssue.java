@@ -1,4 +1,3 @@
-
 package com.dataguard.entity;
 
 import java.time.LocalDateTime;
@@ -29,6 +28,7 @@ public class QualityIssue {
     @Column(nullable = false, length = 500)
     private String description;
 
+    @Column(name = "source_row_number")
     private Integer rowNumber;
 
     @Column(length = 150)

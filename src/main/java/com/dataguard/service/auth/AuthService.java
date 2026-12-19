@@ -16,6 +16,7 @@ import com.dataguard.dto.user.UserResponse;
 import com.dataguard.entity.Role;
 import com.dataguard.entity.User;
 import com.dataguard.exception.DuplicateResourceException;
+import com.dataguard.exception.ResourceNotFoundException;
 import com.dataguard.repository.UserRepository;
 import com.dataguard.security.CustomUserDetailsService;
 import com.dataguard.security.JwtService;
@@ -51,21 +52,20 @@ public class AuthService {
         this.tokenExpiration = tokenExpiration;
     }
 
-    // Register new user
+    // Register a new user
     public AuthResponse register(RegisterRequest request) {
 
-        if (userRepository.existsByEmail(
-                request.email().trim().toLowerCase())) {
+        String email = request.email().trim().toLowerCase();
 
+        if (userRepository.existsByEmail(email)) {
             throw new DuplicateResourceException(
                     "An account with this email already exists"
             );
         }
 
         User user = new User();
-
         user.setName(request.name().trim());
-        user.setEmail(request.email().trim().toLowerCase());
+        user.setEmail(email);
         user.setPassword(passwordEncoder.encode(request.password()));
 
         // Public registration always assigns USER role
@@ -74,6 +74,7 @@ public class AuthService {
 
         User savedUser = userRepository.save(user);
 
+        // Record registration activity
         auditLogService.logActivity(
                 savedUser.getEmail(),
                 "USER_REGISTERED",
@@ -84,18 +85,19 @@ public class AuthService {
         );
 
         UserDetails userDetails =
-                userDetailsService.loadUserByUsername(savedUser.getEmail());
+                userDetailsService.loadUserByUsername(email);
 
         String token = jwtService.generateToken(userDetails);
 
         return createAuthResponse(token, savedUser);
     }
 
-    // Login existing user
+    // Login an existing user
     public AuthResponse login(LoginRequest request) {
 
         String email = request.email().trim().toLowerCase();
 
+        // Authenticate user credentials
         authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
                         email,
@@ -105,16 +107,18 @@ public class AuthService {
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() ->
-                        new IllegalStateException(
-                                "Authenticated user not found"
+                        new ResourceNotFoundException(
+                                "User account not found"
                         )
                 );
 
+        // Generate JWT token
         UserDetails userDetails =
                 userDetailsService.loadUserByUsername(email);
 
         String token = jwtService.generateToken(userDetails);
 
+        // Record successful login
         auditLogService.logActivity(
                 email,
                 "USER_LOGIN_SUCCESS",
@@ -127,13 +131,15 @@ public class AuthService {
         return createAuthResponse(token, user);
     }
 
-    // Get logged-in user's profile
+    // Get the logged-in user's profile
     @Transactional(readOnly = true)
     public UserResponse getCurrentUser(String email) {
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() ->
-                        new IllegalStateException("User not found")
+                        new ResourceNotFoundException(
+                                "User account not found"
+                        )
                 );
 
         return mapToUserResponse(user);
