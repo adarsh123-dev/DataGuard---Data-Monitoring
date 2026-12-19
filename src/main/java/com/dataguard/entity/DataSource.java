@@ -36,6 +36,7 @@ public class DataSource {
     @Column(length = 500)
     private String filePath;
 
+    // MySQL connection details
     @Column(length = 500)
     private String connectionUrl;
 
@@ -45,9 +46,21 @@ public class DataSource {
     @Column(length = 1000)
     private String encryptedPassword;
 
+    // REST API connection details
     @Column(length = 1000)
     private String apiEndpoint;
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private ApiAuthType apiAuthType = ApiAuthType.NONE;
+
+    @Column(length = 255)
+    private String apiAuthKey;
+
+    @Column(length = 2000)
+    private String encryptedApiAuthValue;
+
+    // User relationship
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;

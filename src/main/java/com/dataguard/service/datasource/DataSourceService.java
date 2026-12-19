@@ -11,6 +11,7 @@ import com.dataguard.dto.datasource.DataSourceRequest;
 import com.dataguard.dto.datasource.DataSourceResponse;
 import com.dataguard.dto.datasource.DataSourceTestResponse;
 
+import com.dataguard.entity.ApiAuthType;
 import com.dataguard.entity.DataSource;
 import com.dataguard.entity.DataSourceStatus;
 import com.dataguard.entity.DataSourceType;
@@ -53,7 +54,7 @@ public class DataSourceService {
         this.auditLogService = auditLogService;
     }
 
-    // Create MYSQL or REST API data source
+    // Create MySQL or REST API data source
     public DataSourceResponse createDataSource(
             DataSourceRequest request, String email) {
 
@@ -104,6 +105,62 @@ public class DataSourceService {
 
             dataSource.setApiEndpoint(request.apiEndpoint().trim());
 
+            ApiAuthType authType = request.apiAuthType();
+
+            if (authType == null) {
+                authType = ApiAuthType.NONE;
+            }
+
+            dataSource.setApiAuthType(authType);
+
+            switch (authType) {
+
+                case NONE:
+                    break;
+
+                case API_KEY:
+
+                    if (isBlank(request.apiAuthKey())
+                            || isBlank(request.apiAuthValue())) {
+
+                        throw new IllegalArgumentException(
+                                "API key name and value are required");
+                    }
+
+                    if (request.apiAuthKey().length() > 255) {
+
+                        throw new IllegalArgumentException(
+                                "API key header name cannot exceed 255 characters");
+                    }
+
+                    dataSource.setApiAuthKey(
+                            request.apiAuthKey().trim());
+
+                    dataSource.setEncryptedApiAuthValue(
+                            encryptionService.encrypt(
+                                    request.apiAuthValue()));
+
+                    break;
+
+                case BEARER_TOKEN:
+
+                    if (isBlank(request.apiAuthValue())) {
+
+                        throw new IllegalArgumentException(
+                                "Bearer token is required");
+                    }
+
+                    dataSource.setEncryptedApiAuthValue(
+                            encryptionService.encrypt(
+                                    request.apiAuthValue()));
+
+                    break;
+
+                default:
+                    throw new IllegalArgumentException(
+                            "Unsupported API authentication type");
+            }
+
         } else {
 
             throw new IllegalArgumentException(
@@ -113,7 +170,6 @@ public class DataSourceService {
         DataSource savedDataSource =
                 dataSourceRepository.save(dataSource);
 
-        // Audit log
         auditLogService.logActivity(
                 email,
                 "DATA_SOURCE_CREATED",
@@ -196,7 +252,6 @@ public class DataSourceService {
         DataSource savedDataSource =
                 dataSourceRepository.save(dataSource);
 
-        // Audit log
         auditLogService.logActivity(
                 email,
                 "DATA_SOURCE_UPLOADED",
@@ -247,7 +302,6 @@ public class DataSourceService {
 
         dataSourceRepository.delete(dataSource);
 
-        // Audit log
         auditLogService.logActivity(
                 email,
                 "DATA_SOURCE_DELETED",
@@ -294,7 +348,6 @@ public class DataSourceService {
 
         dataSourceRepository.save(dataSource);
 
-        // Audit log
         auditLogService.logActivity(
                 email,
                 response.success()
@@ -364,6 +417,8 @@ public class DataSourceService {
                 null,
                 null,
                 null,
+                dataSource.getApiAuthType(),
+                dataSource.getApiAuthKey(),
                 dataSource.getCreatedAt(),
                 dataSource.getUpdatedAt()
         );

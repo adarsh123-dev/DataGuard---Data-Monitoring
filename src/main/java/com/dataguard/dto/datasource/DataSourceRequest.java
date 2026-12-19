@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import com.dataguard.entity.ApiAuthType;
 import com.dataguard.entity.DataSourceType;
 
 public record DataSourceRequest(
@@ -19,12 +20,21 @@ public record DataSourceRequest(
     @Size(max = 500, message = "Description is too long")
     String description,
 
+    // MySQL connection details
     String connectionUrl,
 
     String username,
 
     String password,
 
-    String apiEndpoint
+    // REST API connection details
+    String apiEndpoint,
+
+    ApiAuthType apiAuthType,
+
+    @Size(max = 255, message = "API authentication key cannot exceed 255 characters")
+    String apiAuthKey,
+
+    String apiAuthValue
 
 ) {}
