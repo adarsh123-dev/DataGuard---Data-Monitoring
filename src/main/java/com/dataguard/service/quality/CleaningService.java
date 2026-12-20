@@ -1,9 +1,9 @@
 
 package com.dataguard.service.quality;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,8 +12,18 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
+
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,11 +35,14 @@ import com.dataguard.entity.DataSourceType;
 import com.dataguard.entity.QualityScan;
 import com.dataguard.entity.QuarantinedRecord;
 import com.dataguard.entity.User;
+
 import com.dataguard.repository.CleaningJobRepository;
 import com.dataguard.repository.QuarantinedRecordRepository;
 import com.dataguard.repository.QualityScanRepository;
 import com.dataguard.repository.UserRepository;
+
 import com.dataguard.service.audit.AuditLogService;
+import com.dataguard.service.datasource.SharedDataReaderService;
 import com.dataguard.service.notification.NotificationDispatchService;
 
 @Service
@@ -44,6 +57,7 @@ public class CleaningService {
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final NotificationDispatchService notificationDispatchService;
+    private final SharedDataReaderService sharedDataReaderService;
 
     @Value("${app.datasource.upload-dir:uploads}")
     private String uploadDirectory;
@@ -54,7 +68,8 @@ public class CleaningService {
             QualityScanRepository qualityScanRepository,
             UserRepository userRepository,
             AuditLogService auditLogService,
-            NotificationDispatchService notificationDispatchService) {
+            NotificationDispatchService notificationDispatchService,
+            SharedDataReaderService sharedDataReaderService) {
 
         this.cleaningJobRepository = cleaningJobRepository;
         this.quarantinedRecordRepository = quarantinedRecordRepository;
@@ -62,6 +77,7 @@ public class CleaningService {
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
         this.notificationDispatchService = notificationDispatchService;
+        this.sharedDataReaderService = sharedDataReaderService;
     }
 
     // START DATA CLEANING
@@ -79,13 +95,16 @@ public class CleaningService {
 
         DataSource dataSource = scan.getDataSource();
 
-        if (dataSource.getType() != DataSourceType.CSV) {
+        if (dataSource.getType() != DataSourceType.CSV
+                && dataSource.getType() != DataSourceType.EXCEL) {
+
             throw new IllegalArgumentException(
-                    "Only CSV cleaning is supported currently");
+                    "Cleaning is currently supported only for CSV and Excel files");
         }
 
         if (dataSource.getFilePath() == null
                 || dataSource.getFilePath().isBlank()) {
+
             throw new IllegalArgumentException(
                     "Source file path is missing");
         }
@@ -112,26 +131,33 @@ public class CleaningService {
             log.info("Starting cleaning for scan ID: {}", qualityScanId);
             log.info("Source file path: {}", dataSource.getFilePath());
 
-            List<String[]> rows = readCsv(dataSource.getFilePath());
+            // Read CSV or Excel using the shared reader
+            List<String[]> rows =
+                    sharedDataReaderService.readData(dataSource);
 
             if (rows.isEmpty()) {
-                throw new IllegalStateException("CSV file is empty");
+                throw new IllegalStateException(
+                        "Source file is empty");
             }
 
             String[] headers = rows.get(0);
 
             List<String[]> cleanedRows = new ArrayList<>();
+
             List<QuarantinedRecord> quarantinedRecords =
                     new ArrayList<>();
 
             int cleanedCount = 0;
             int quarantinedCount = 0;
 
+            // Clean headers
             cleanedRows.add(cleanValues(headers));
 
+            // Process data records
             for (int i = 1; i < rows.size(); i++) {
 
                 String[] original = rows.get(i);
+
                 String[] cleaned = cleanValues(original);
 
                 String reason = validateRow(cleaned, headers);
@@ -143,29 +169,45 @@ public class CleaningService {
 
                     record.setCleaningJob(job);
                     record.setRowNumber(i + 1);
-                    record.setOriginalData(String.join(",", original));
+
+                    record.setOriginalData(
+                            convertToCsvRow(original));
+
                     record.setReason(reason);
 
                     quarantinedRecords.add(record);
+
                     quarantinedCount++;
 
                 } else {
 
                     cleanedRows.add(cleaned);
+
                     cleanedCount++;
                 }
             }
 
+            // Save quarantined records
             quarantinedRecordRepository.saveAll(quarantinedRecords);
 
-            // Generate cleaned CSV file
-            String cleanedFilePath =
-                    writeCleanedCsv(job.getId(), cleanedRows);
+            // Generate output according to input format
+            String cleanedFilePath;
+
+            if (dataSource.getType() == DataSourceType.EXCEL) {
+
+                cleanedFilePath = writeCleanedExcel(
+                        job.getId(), cleanedRows);
+
+            } else {
+
+                cleanedFilePath = writeCleanedCsv(
+                        job.getId(), cleanedRows);
+            }
 
             // Verify generated attachment
             Path attachmentPath = Paths.get(cleanedFilePath);
 
-            log.info("Generated cleaned CSV path: {}", cleanedFilePath);
+            log.info("Generated cleaned file path: {}", cleanedFilePath);
             log.info("Attachment exists: {}", Files.exists(attachmentPath));
             log.info("Attachment readable: {}", Files.isReadable(attachmentPath));
             log.info("Attachment size: {} bytes", Files.size(attachmentPath));
@@ -175,7 +217,7 @@ public class CleaningService {
                     || Files.size(attachmentPath) == 0) {
 
                 throw new IOException(
-                        "Generated cleaned CSV attachment is missing, unreadable, or empty");
+                        "Generated cleaned attachment is missing, unreadable, or empty");
             }
 
             // Save generated file path
@@ -185,6 +227,7 @@ public class CleaningService {
             job.setCleanedRecords(cleanedCount);
             job.setQuarantinedRecords(quarantinedCount);
             job.setFailedRecords(0);
+
             job.setStatus(CleaningJobStatus.COMPLETED);
             job.setCompletedAt(LocalDateTime.now());
 
@@ -208,7 +251,7 @@ public class CleaningService {
                     savedJob.getId()
             );
 
-            // Send completion email with cleaned CSV attachment
+            // Send completion email with cleaned file attachment
             try {
 
                 notificationDispatchService.sendCleaningCompleted(
@@ -274,38 +317,6 @@ public class CleaningService {
                         user.getId());
     }
 
-    // READ CSV FILE
-    private List<String[]> readCsv(String filePath)
-            throws IOException {
-
-        List<String[]> rows = new ArrayList<>();
-
-        Path sourcePath = Paths.get(filePath);
-
-        log.info(
-                "Absolute source path: {}",
-                sourcePath.toAbsolutePath()
-        );
-
-        if (!Files.exists(sourcePath)) {
-            throw new IOException(
-                    "Source CSV file not found: "
-                            + sourcePath.toAbsolutePath());
-        }
-
-        try (BufferedReader reader = Files.newBufferedReader(
-                sourcePath, StandardCharsets.UTF_8)) {
-
-            String line;
-
-            while ((line = reader.readLine()) != null) {
-                rows.add(line.split(",", -1));
-            }
-        }
-
-        return rows;
-    }
-
     // REMOVE EXTRA SPACES
     private String[] cleanValues(String[] values) {
 
@@ -327,6 +338,7 @@ public class CleaningService {
         for (int i = 0; i < row.length; i++) {
 
             if (row[i].isBlank()) {
+
                 return "Missing value in column: "
                         + (i < headers.length
                                 ? headers[i]
@@ -350,6 +362,7 @@ public class CleaningService {
                         || column.contains("quantity")) {
 
                     try {
+
                         Double.parseDouble(row[i]);
 
                     } catch (NumberFormatException exception) {
@@ -362,6 +375,19 @@ public class CleaningService {
         }
 
         return null;
+    }
+
+    // CONVERT ONE ROW INTO VALID CSV FORMAT
+    private String convertToCsvRow(String[] values) throws IOException {
+
+        try (StringWriter stringWriter = new StringWriter();
+             CSVPrinter csvPrinter =
+                     new CSVPrinter(stringWriter, CSVFormat.DEFAULT)) {
+
+            csvPrinter.printRecord((Object[]) values);
+
+            return stringWriter.toString().stripTrailing();
+        }
     }
 
     // WRITE CLEANED CSV FILE
@@ -381,14 +407,69 @@ public class CleaningService {
                 output.toAbsolutePath()
         );
 
-        try (BufferedWriter writer = Files.newBufferedWriter(
-                output, StandardCharsets.UTF_8)) {
+        try (var writer = Files.newBufferedWriter(
+                    output, StandardCharsets.UTF_8);
+
+             CSVPrinter csvPrinter =
+                    new CSVPrinter(writer, CSVFormat.DEFAULT)) {
 
             for (String[] row : rows) {
-
-                writer.write(String.join(",", row));
-                writer.newLine();
+                csvPrinter.printRecord((Object[]) row);
             }
+        }
+
+        return output.toAbsolutePath().toString();
+    }
+
+    // WRITE CLEANED EXCEL FILE
+    private String writeCleanedExcel(
+            Long jobId,
+            List<String[]> rows) throws IOException {
+
+        Path directory = Paths.get(uploadDirectory, "cleaned");
+
+        Files.createDirectories(directory);
+
+        Path output = directory.resolve(
+                "cleaned_" + jobId + ".xlsx");
+
+        log.info(
+                "Cleaned Excel output path: {}",
+                output.toAbsolutePath()
+        );
+
+        try (Workbook workbook = new XSSFWorkbook();
+             FileOutputStream outputStream =
+                     new FileOutputStream(output.toFile())) {
+
+            Sheet sheet = workbook.createSheet("Cleaned Data");
+
+            for (int i = 0; i < rows.size(); i++) {
+
+                Row excelRow = sheet.createRow(i);
+
+                String[] values = rows.get(i);
+
+                for (int j = 0; j < values.length; j++) {
+
+                    Cell cell = excelRow.createCell(j);
+
+                    cell.setCellValue(
+                            values[j] == null ? "" : values[j]);
+                }
+            }
+
+            // Automatically adjust column widths
+            if (!rows.isEmpty()) {
+
+                int columnCount = rows.get(0).length;
+
+                for (int i = 0; i < columnCount; i++) {
+                    sheet.autoSizeColumn(i);
+                }
+            }
+
+            workbook.write(outputStream);
         }
 
         return output.toAbsolutePath().toString();

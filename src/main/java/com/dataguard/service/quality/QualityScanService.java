@@ -25,6 +25,7 @@ import com.dataguard.repository.QualityScanRepository;
 import com.dataguard.repository.UserRepository;
 
 import com.dataguard.service.audit.AuditLogService;
+import com.dataguard.service.datasource.SharedDataReaderService;
 
 @Service
 public class QualityScanService {
@@ -34,6 +35,7 @@ public class QualityScanService {
     private final QualityIssueRepository qualityIssueRepository;
     private final UserRepository userRepository;
     private final DataQualityScannerService scannerService;
+    private final SharedDataReaderService sharedDataReaderService;
     private final AuditLogService auditLogService;
 
     public QualityScanService(
@@ -42,6 +44,7 @@ public class QualityScanService {
             QualityIssueRepository qualityIssueRepository,
             UserRepository userRepository,
             DataQualityScannerService scannerService,
+            SharedDataReaderService sharedDataReaderService,
             AuditLogService auditLogService) {
 
         this.dataSourceRepository = dataSourceRepository;
@@ -49,6 +52,7 @@ public class QualityScanService {
         this.qualityIssueRepository = qualityIssueRepository;
         this.userRepository = userRepository;
         this.scannerService = scannerService;
+        this.sharedDataReaderService = sharedDataReaderService;
         this.auditLogService = auditLogService;
     }
 
@@ -99,20 +103,9 @@ public class QualityScanService {
 
         try {
 
-            List<String[]> records;
-
-            if (dataSource.getType() == DataSourceType.CSV) {
-
-                records = scannerService.readCsvFile(
-                        dataSource.getFilePath()
-                );
-
-            } else {
-
-                records = scannerService.readExcelFile(
-                        dataSource.getFilePath()
-                );
-            }
+            // Read data using the shared data reader
+            List<String[]> records =
+                    sharedDataReaderService.readData(dataSource);
 
             if (records.isEmpty()) {
                 throw new IllegalArgumentException(
