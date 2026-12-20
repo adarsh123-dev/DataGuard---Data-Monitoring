@@ -1,6 +1,8 @@
 
 package com.dataguard.service.notification;
 
+import java.nio.file.Path;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
@@ -60,19 +62,43 @@ public class NotificationDispatchService {
         );
     }
 
+    // Cleaning completed email with CSV attachment
     @Transactional(readOnly = true)
     public void sendCleaningCompleted(
             String userEmail,
             long cleanedRecords,
-            long quarantinedRecords) {
+            long quarantinedRecords,
+            Path cleanedFilePath) {
 
-        sendNotification(
-                userEmail,
-                "cleaningCompleted",
+        User user = userRepository.findByEmail(userEmail)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("User not found"));
+
+        NotificationPreference preference =
+                preferenceRepository.findByUserId(user.getId())
+                        .orElse(null);
+
+        // Check notification preferences
+        if (preference != null) {
+
+            if (!preference.isNotificationsEnabled()
+                    || !preference.isCleaningCompleted()) {
+                return;
+            }
+        }
+
+        String recipient = getRecipient(user, preference);
+
+        String htmlContent = emailTemplate.cleaningCompleted(
+                String.valueOf(cleanedRecords),
+                String.valueOf(quarantinedRecords)
+        );
+
+        emailService.sendHtmlEmailWithAttachment(
+                recipient,
                 "DataGuard - Data Cleaning Completed",
-                emailTemplate.cleaningCompleted(
-                        String.valueOf(cleanedRecords),
-                        String.valueOf(quarantinedRecords))
+                htmlContent,
+                cleanedFilePath
         );
     }
 
@@ -106,35 +132,15 @@ public class NotificationDispatchService {
         String recipient = getRecipient(user, preference);
 
         String htmlContent = """
-                <!DOCTYPE html>
                 <html>
-                <body style="font-family:Arial,sans-serif;
-                             background:#f4f7fb;padding:30px;">
-
-                    <div style="max-width:550px;margin:auto;
-                                background:white;padding:30px;
-                                border-radius:12px;">
-
-                        <h1 style="color:#2563eb;">DataGuard</h1>
-
-                        <h2>Email Configuration Successful!</h2>
-
-                        <p>Your DataGuard email notification system
-                           is working correctly.</p>
-
-                        <p>You can now receive notifications about:</p>
-
-                        <ul>
-                            <li>Quality scan completion</li>
-                            <li>Data quality issues</li>
-                            <li>Automated data cleaning</li>
-                            <li>Failed jobs</li>
-                        </ul>
-
-                        <p>Thank you for using DataGuard.</p>
-
-                    </div>
-                </body>
+                    <body style="font-family: Arial, sans-serif;">
+                        <h2>Welcome to DataGuard!</h2>
+                        <p>Your email notification settings are working correctly.</p>
+                        <p>You will receive updates about your data quality scans
+                        and cleaning activities.</p>
+                        <br>
+                        <p>Regards,<br>DataGuard Team</p>
+                    </body>
                 </html>
                 """;
 
@@ -166,6 +172,7 @@ public class NotificationDispatchService {
             }
 
             boolean enabled = switch (notificationType) {
+
                 case "scanCompleted" ->
                         preference.isScanCompleted();
 

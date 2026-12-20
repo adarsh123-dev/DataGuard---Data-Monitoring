@@ -1,8 +1,7 @@
 
 package com.dataguard.controller;
 
-import java.util.List;
-
+import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -22,12 +21,34 @@ public class AuditLogController {
 
     // Get all audit logs of logged-in user
     @GetMapping
-    public ResponseEntity<List<AuditLogResponse>> getMyAuditLogs(
-            Authentication authentication) {
+    public ResponseEntity<Page<AuditLogResponse>> getMyAuditLogs(
+            Authentication authentication,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+
+        validatePagination(page, size);
 
         return ResponseEntity.ok(
                 auditLogService.getMyAuditLogs(
-                        authentication.getName()));
+                        authentication.getName(), page, size));
+    }
+
+    // Search audit logs by action
+    @GetMapping("/search")
+    public ResponseEntity<Page<AuditLogResponse>> searchAuditLogs(
+            Authentication authentication,
+            @RequestParam String action,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+
+        validatePagination(page, size);
+
+        return ResponseEntity.ok(
+                auditLogService.searchAuditLogs(
+                        authentication.getName(),
+                        action,
+                        page,
+                        size));
     }
 
     // Get one audit log
@@ -38,8 +59,7 @@ public class AuditLogController {
 
         return ResponseEntity.ok(
                 auditLogService.getAuditLogById(
-                        id,
-                        authentication.getName()));
+                        id, authentication.getName()));
     }
 
     // Get audit log count
@@ -50,5 +70,12 @@ public class AuditLogController {
         return ResponseEntity.ok(
                 auditLogService.getMyAuditLogCount(
                         authentication.getName()));
+    }
+
+    private void validatePagination(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new IllegalArgumentException(
+                    "Page must be non-negative and size must be between 1 and 100");
+        }
     }
 }

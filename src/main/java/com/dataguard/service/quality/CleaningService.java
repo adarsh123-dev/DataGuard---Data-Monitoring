@@ -1,3 +1,4 @@
+
 package com.dataguard.service.quality;
 
 import java.io.BufferedReader;
@@ -24,13 +25,12 @@ import com.dataguard.entity.DataSourceType;
 import com.dataguard.entity.QualityScan;
 import com.dataguard.entity.QuarantinedRecord;
 import com.dataguard.entity.User;
-
 import com.dataguard.repository.CleaningJobRepository;
 import com.dataguard.repository.QuarantinedRecordRepository;
 import com.dataguard.repository.QualityScanRepository;
 import com.dataguard.repository.UserRepository;
-
 import com.dataguard.service.audit.AuditLogService;
+import com.dataguard.service.notification.NotificationDispatchService;
 
 @Service
 public class CleaningService {
@@ -43,6 +43,7 @@ public class CleaningService {
     private final QualityScanRepository qualityScanRepository;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
+    private final NotificationDispatchService notificationDispatchService;
 
     @Value("${app.datasource.upload-dir:uploads}")
     private String uploadDirectory;
@@ -52,17 +53,18 @@ public class CleaningService {
             QuarantinedRecordRepository quarantinedRecordRepository,
             QualityScanRepository qualityScanRepository,
             UserRepository userRepository,
-            AuditLogService auditLogService) {
+            AuditLogService auditLogService,
+            NotificationDispatchService notificationDispatchService) {
 
         this.cleaningJobRepository = cleaningJobRepository;
         this.quarantinedRecordRepository = quarantinedRecordRepository;
         this.qualityScanRepository = qualityScanRepository;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
+        this.notificationDispatchService = notificationDispatchService;
     }
 
     // START DATA CLEANING
-
     @Transactional
     public CleaningJob startCleaning(Long qualityScanId, String email) {
 
@@ -84,12 +86,12 @@ public class CleaningService {
 
         if (dataSource.getFilePath() == null
                 || dataSource.getFilePath().isBlank()) {
-
             throw new IllegalArgumentException(
                     "Source file path is missing");
         }
 
         CleaningJob job = new CleaningJob();
+
         job.setQualityScan(scan);
         job.setStatus(CleaningJobStatus.PROCESSING);
         job.setStartedAt(LocalDateTime.now());
@@ -119,7 +121,6 @@ public class CleaningService {
             String[] headers = rows.get(0);
 
             List<String[]> cleanedRows = new ArrayList<>();
-
             List<QuarantinedRecord> quarantinedRecords =
                     new ArrayList<>();
 
@@ -146,7 +147,6 @@ public class CleaningService {
                     record.setReason(reason);
 
                     quarantinedRecords.add(record);
-
                     quarantinedCount++;
 
                 } else {
@@ -158,10 +158,29 @@ public class CleaningService {
 
             quarantinedRecordRepository.saveAll(quarantinedRecords);
 
+            // Generate cleaned CSV file
             String cleanedFilePath =
                     writeCleanedCsv(job.getId(), cleanedRows);
 
+            // Verify generated attachment
+            Path attachmentPath = Paths.get(cleanedFilePath);
+
+            log.info("Generated cleaned CSV path: {}", cleanedFilePath);
+            log.info("Attachment exists: {}", Files.exists(attachmentPath));
+            log.info("Attachment readable: {}", Files.isReadable(attachmentPath));
+            log.info("Attachment size: {} bytes", Files.size(attachmentPath));
+
+            if (!Files.isRegularFile(attachmentPath)
+                    || !Files.isReadable(attachmentPath)
+                    || Files.size(attachmentPath) == 0) {
+
+                throw new IOException(
+                        "Generated cleaned CSV attachment is missing, unreadable, or empty");
+            }
+
+            // Save generated file path
             job.setCleanedFilePath(cleanedFilePath);
+
             job.setTotalRecords(rows.size() - 1);
             job.setCleanedRecords(cleanedCount);
             job.setQuarantinedRecords(quarantinedCount);
@@ -171,6 +190,7 @@ public class CleaningService {
 
             CleaningJob savedJob = cleaningJobRepository.save(job);
 
+            // Audit log
             auditLogService.logActivity(
                     email,
                     "CLEANING_COMPLETED",
@@ -183,15 +203,44 @@ public class CleaningService {
                     null
             );
 
-            log.info("Data cleaning completed for job ID: {}",
-                    savedJob.getId());
+            log.info(
+                    "Data cleaning completed for job ID: {}",
+                    savedJob.getId()
+            );
+
+            // Send completion email with cleaned CSV attachment
+            try {
+
+                notificationDispatchService.sendCleaningCompleted(
+                        email,
+                        cleanedCount,
+                        quarantinedCount,
+                        attachmentPath
+                );
+
+                log.info(
+                        "Cleaning completion notification processed for job ID: {}",
+                        savedJob.getId()
+                );
+
+            } catch (Exception emailException) {
+
+                log.error(
+                        "Unable to send cleaning completion email for job ID: {}",
+                        savedJob.getId(),
+                        emailException
+                );
+            }
 
             return savedJob;
 
         } catch (Exception exception) {
 
-            log.error("Data cleaning failed for scan ID: {}",
-                    qualityScanId, exception);
+            log.error(
+                    "Data cleaning failed for scan ID: {}",
+                    qualityScanId,
+                    exception
+            );
 
             job.setStatus(CleaningJobStatus.FAILED);
             job.setCompletedAt(LocalDateTime.now());
@@ -214,7 +263,6 @@ public class CleaningService {
     }
 
     // GET CLEANING HISTORY
-
     public List<CleaningJob> getAllCleaningJobs(String email) {
 
         User user = userRepository.findByEmail(email)
@@ -227,7 +275,6 @@ public class CleaningService {
     }
 
     // READ CSV FILE
-
     private List<String[]> readCsv(String filePath)
             throws IOException {
 
@@ -235,8 +282,10 @@ public class CleaningService {
 
         Path sourcePath = Paths.get(filePath);
 
-        log.info("Absolute source path: {}",
-                sourcePath.toAbsolutePath());
+        log.info(
+                "Absolute source path: {}",
+                sourcePath.toAbsolutePath()
+        );
 
         if (!Files.exists(sourcePath)) {
             throw new IOException(
@@ -258,7 +307,6 @@ public class CleaningService {
     }
 
     // REMOVE EXTRA SPACES
-
     private String[] cleanValues(String[] values) {
 
         String[] cleaned = new String[values.length];
@@ -274,13 +322,11 @@ public class CleaningService {
     }
 
     // VALIDATE RECORD
-
     private String validateRow(String[] row, String[] headers) {
 
         for (int i = 0; i < row.length; i++) {
 
             if (row[i].isBlank()) {
-
                 return "Missing value in column: "
                         + (i < headers.length
                                 ? headers[i]
@@ -304,7 +350,6 @@ public class CleaningService {
                         || column.contains("quantity")) {
 
                     try {
-
                         Double.parseDouble(row[i]);
 
                     } catch (NumberFormatException exception) {
@@ -320,7 +365,6 @@ public class CleaningService {
     }
 
     // WRITE CLEANED CSV FILE
-
     private String writeCleanedCsv(
             Long jobId,
             List<String[]> rows) throws IOException {
@@ -332,8 +376,10 @@ public class CleaningService {
         Path output = directory.resolve(
                 "cleaned_" + jobId + ".csv");
 
-        log.info("Cleaned CSV output path: {}",
-                output.toAbsolutePath());
+        log.info(
+                "Cleaned CSV output path: {}",
+                output.toAbsolutePath()
+        );
 
         try (BufferedWriter writer = Files.newBufferedWriter(
                 output, StandardCharsets.UTF_8)) {

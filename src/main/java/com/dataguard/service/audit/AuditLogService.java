@@ -1,8 +1,9 @@
 
 package com.dataguard.service.audit;
 
-import java.util.List;
-
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,7 +21,6 @@ public class AuditLogService {
         this.auditLogRepository = auditLogRepository;
     }
 
-    // Save audit activity in a separate transaction
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void logActivity(
             String userEmail,
@@ -42,18 +42,35 @@ public class AuditLogService {
         auditLogRepository.save(auditLog);
     }
 
-    // Retrieve all logs for logged-in user
     @Transactional(readOnly = true)
-    public List<AuditLogResponse> getMyAuditLogs(String userEmail) {
+    public Page<AuditLogResponse> getMyAuditLogs(
+            String userEmail,
+            int page,
+            int size) {
+
+        Pageable pageable = PageRequest.of(page, size);
 
         return auditLogRepository
-                .findAllByUserEmailOrderByCreatedAtDesc(userEmail)
-                .stream()
-                .map(this::mapToResponse)
-                .toList();
+                .findAllByUserEmailOrderByCreatedAtDesc(
+                        userEmail, pageable)
+                .map(this::mapToResponse);
     }
 
-    // Retrieve one log belonging to logged-in user
+    @Transactional(readOnly = true)
+    public Page<AuditLogResponse> searchAuditLogs(
+            String userEmail,
+            String action,
+            int page,
+            int size) {
+
+        Pageable pageable = PageRequest.of(page, size);
+
+        return auditLogRepository
+                .findByUserEmailAndActionContainingIgnoreCaseOrderByCreatedAtDesc(
+                        userEmail, action, pageable)
+                .map(this::mapToResponse);
+    }
+
     @Transactional(readOnly = true)
     public AuditLogResponse getAuditLogById(
             Long id,
@@ -68,10 +85,8 @@ public class AuditLogService {
         return mapToResponse(auditLog);
     }
 
-    // Count audit logs
     @Transactional(readOnly = true)
     public long getMyAuditLogCount(String userEmail) {
-
         return auditLogRepository.countByUserEmail(userEmail);
     }
 
