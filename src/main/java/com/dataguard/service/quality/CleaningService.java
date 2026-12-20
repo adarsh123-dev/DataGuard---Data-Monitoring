@@ -1,4 +1,3 @@
-
 package com.dataguard.service.quality;
 
 import java.io.BufferedReader;
@@ -12,6 +11,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +34,9 @@ import com.dataguard.service.audit.AuditLogService;
 
 @Service
 public class CleaningService {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(CleaningService.class);
 
     private final CleaningJobRepository cleaningJobRepository;
     private final QuarantinedRecordRepository quarantinedRecordRepository;
@@ -58,6 +62,7 @@ public class CleaningService {
     }
 
     // START DATA CLEANING
+
     @Transactional
     public CleaningJob startCleaning(Long qualityScanId, String email) {
 
@@ -79,7 +84,9 @@ public class CleaningService {
 
         if (dataSource.getFilePath() == null
                 || dataSource.getFilePath().isBlank()) {
-            throw new IllegalArgumentException("Source file path is missing");
+
+            throw new IllegalArgumentException(
+                    "Source file path is missing");
         }
 
         CleaningJob job = new CleaningJob();
@@ -99,6 +106,9 @@ public class CleaningService {
         );
 
         try {
+
+            log.info("Starting cleaning for scan ID: {}", qualityScanId);
+            log.info("Source file path: {}", dataSource.getFilePath());
 
             List<String[]> rows = readCsv(dataSource.getFilePath());
 
@@ -173,9 +183,15 @@ public class CleaningService {
                     null
             );
 
+            log.info("Data cleaning completed for job ID: {}",
+                    savedJob.getId());
+
             return savedJob;
 
         } catch (Exception exception) {
+
+            log.error("Data cleaning failed for scan ID: {}",
+                    qualityScanId, exception);
 
             job.setStatus(CleaningJobStatus.FAILED);
             job.setCompletedAt(LocalDateTime.now());
@@ -185,9 +201,8 @@ public class CleaningService {
             auditLogService.logActivity(
                     email,
                     "CLEANING_FAILED",
-                    "Data cleaning failed for quality scan ID: "
-                            + qualityScanId
-                            + ". Reason: " + exception.getMessage(),
+                    "Data cleaning failed. Reason: "
+                            + exception.getMessage(),
                     "CLEANING_JOB",
                     job.getId(),
                     null
@@ -199,6 +214,7 @@ public class CleaningService {
     }
 
     // GET CLEANING HISTORY
+
     public List<CleaningJob> getAllCleaningJobs(String email) {
 
         User user = userRepository.findByEmail(email)
@@ -211,13 +227,25 @@ public class CleaningService {
     }
 
     // READ CSV FILE
+
     private List<String[]> readCsv(String filePath)
             throws IOException {
 
         List<String[]> rows = new ArrayList<>();
 
+        Path sourcePath = Paths.get(filePath);
+
+        log.info("Absolute source path: {}",
+                sourcePath.toAbsolutePath());
+
+        if (!Files.exists(sourcePath)) {
+            throw new IOException(
+                    "Source CSV file not found: "
+                            + sourcePath.toAbsolutePath());
+        }
+
         try (BufferedReader reader = Files.newBufferedReader(
-                Paths.get(filePath), StandardCharsets.UTF_8)) {
+                sourcePath, StandardCharsets.UTF_8)) {
 
             String line;
 
@@ -230,6 +258,7 @@ public class CleaningService {
     }
 
     // REMOVE EXTRA SPACES
+
     private String[] cleanValues(String[] values) {
 
         String[] cleaned = new String[values.length];
@@ -245,9 +274,8 @@ public class CleaningService {
     }
 
     // VALIDATE RECORD
-    private String validateRow(
-            String[] row,
-            String[] headers) {
+
+    private String validateRow(String[] row, String[] headers) {
 
         for (int i = 0; i < row.length; i++) {
 
@@ -292,6 +320,7 @@ public class CleaningService {
     }
 
     // WRITE CLEANED CSV FILE
+
     private String writeCleanedCsv(
             Long jobId,
             List<String[]> rows) throws IOException {
@@ -302,6 +331,9 @@ public class CleaningService {
 
         Path output = directory.resolve(
                 "cleaned_" + jobId + ".csv");
+
+        log.info("Cleaned CSV output path: {}",
+                output.toAbsolutePath());
 
         try (BufferedWriter writer = Files.newBufferedWriter(
                 output, StandardCharsets.UTF_8)) {

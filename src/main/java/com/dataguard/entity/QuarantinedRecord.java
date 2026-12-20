@@ -1,3 +1,4 @@
+
 package com.dataguard.entity;
 
 import java.time.LocalDateTime;
@@ -22,7 +23,7 @@ public class QuarantinedRecord {
     @JoinColumn(name = "cleaning_job_id", nullable = false)
     private CleaningJob cleaningJob;
 
-    @Column(nullable = false)
+    @Column(name = "source_row_number", nullable = false)
     private Integer rowNumber;
 
     @Column(columnDefinition = "TEXT", nullable = false)
