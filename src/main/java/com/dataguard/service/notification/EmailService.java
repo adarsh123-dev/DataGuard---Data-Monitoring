@@ -1,4 +1,3 @@
-
 package com.dataguard.service.notification;
 
 import java.io.IOException;
@@ -10,13 +9,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class EmailService {
@@ -26,15 +26,17 @@ public class EmailService {
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final String senderEmail;
+    private final String apiKey;
 
-    @Value("${app.mail.from}")
-    private String senderEmail;
+    public EmailService(
+            ObjectMapper objectMapper,
+            @Value("${app.mail.from}") String senderEmail,
+            @Value("${app.mail.api-key}") String apiKey) {
 
-    @Value("${app.mail.api-key}")
-    private String apiKey;
-
-    public EmailService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        this.senderEmail = senderEmail;
+        this.apiKey = apiKey;
 
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
@@ -65,15 +67,10 @@ public class EmailService {
                     "Email attachment file does not exist or is not readable");
         }
 
-        sendEmail(
-                recipient,
-                subject,
-                htmlContent,
-                attachmentPath
-        );
+        sendEmail(recipient, subject, htmlContent, attachmentPath);
     }
 
-    // Common email sending method using Brevo REST API
+    // Send email using Brevo REST API
     private void sendEmail(
             String recipient,
             String subject,
@@ -81,43 +78,29 @@ public class EmailService {
             Path attachmentPath) {
 
         try {
-            Map<String, Object> emailPayload = new java.util.HashMap<>();
+            Map<String, Object> emailPayload = new HashMap<>();
 
-            emailPayload.put(
-                    "sender",
-                    Map.of(
-                            "name", "DataGuard",
-                            "email", senderEmail
-                    )
-            );
+            emailPayload.put("sender", Map.of(
+                    "name", "DataGuard",
+                    "email", senderEmail
+            ));
 
-            emailPayload.put(
-                    "to",
-                    List.of(Map.of("email", recipient))
-            );
+            emailPayload.put("to",
+                    List.of(Map.of("email", recipient)));
 
             emailPayload.put("subject", subject);
             emailPayload.put("htmlContent", htmlContent);
 
-            // Add attachment when provided
             if (attachmentPath != null) {
-
                 byte[] fileBytes = Files.readAllBytes(attachmentPath);
 
-                String encodedFile =
-                        Base64.getEncoder().encodeToString(fileBytes);
+                String encodedFile = Base64.getEncoder()
+                        .encodeToString(fileBytes);
 
-                emailPayload.put(
-                        "attachment",
-                        List.of(
-                                Map.of(
-                                        "name", attachmentPath
-                                                .getFileName()
-                                                .toString(),
-                                        "content", encodedFile
-                                )
-                        )
-                );
+                emailPayload.put("attachment", List.of(Map.of(
+                        "name", attachmentPath.getFileName().toString(),
+                        "content", encodedFile
+                )));
             }
 
             String requestBody =
@@ -129,9 +112,7 @@ public class EmailService {
                     .header("accept", "application/json")
                     .header("api-key", apiKey)
                     .header("content-type", "application/json")
-                    .POST(
-                            HttpRequest.BodyPublishers.ofString(requestBody)
-                    )
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
 
             HttpResponse<String> response = httpClient.send(
@@ -146,25 +127,20 @@ public class EmailService {
                         "Brevo email API failed. HTTP Status: "
                                 + response.statusCode()
                                 + ", Response: "
-                                + response.body()
-                );
+                                + response.body());
             }
 
         } catch (IOException exception) {
-
             throw new IllegalStateException(
                     "Unable to prepare or send email notification",
-                    exception
-            );
+                    exception);
 
         } catch (InterruptedException exception) {
-
             Thread.currentThread().interrupt();
 
             throw new IllegalStateException(
                     "Email sending was interrupted",
-                    exception
-            );
+                    exception);
         }
     }
 }
