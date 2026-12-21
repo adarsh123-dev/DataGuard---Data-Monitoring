@@ -1,29 +1,44 @@
 
 package com.dataguard.service.notification;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.mail.MailException;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
-import jakarta.mail.MessagingException;
-import jakarta.mail.internet.MimeMessage;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class EmailService {
 
-    private final JavaMailSender mailSender;
+    private static final String BREVO_API_URL =
+            "https://api.brevo.com/v3/smtp/email";
+
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
 
     @Value("${app.mail.from}")
     private String senderEmail;
 
-    public EmailService(JavaMailSender mailSender) {
-        this.mailSender = mailSender;
+    @Value("${app.mail.api-key}")
+    private String apiKey;
+
+    public EmailService(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
     }
 
     // Send normal HTML email
@@ -58,7 +73,7 @@ public class EmailService {
         );
     }
 
-    // Common email sending method
+    // Common email sending method using Brevo REST API
     private void sendEmail(
             String recipient,
             String subject,
@@ -66,34 +81,90 @@ public class EmailService {
             Path attachmentPath) {
 
         try {
-            MimeMessage message = mailSender.createMimeMessage();
+            Map<String, Object> emailPayload = new java.util.HashMap<>();
 
-            MimeMessageHelper helper =
-                    new MimeMessageHelper(message, true, "UTF-8");
+            emailPayload.put(
+                    "sender",
+                    Map.of(
+                            "name", "DataGuard",
+                            "email", senderEmail
+                    )
+            );
 
-            helper.setFrom(senderEmail);
-            helper.setTo(recipient);
-            helper.setSubject(subject);
-            helper.setText(htmlContent, true);
+            emailPayload.put(
+                    "to",
+                    List.of(Map.of("email", recipient))
+            );
 
+            emailPayload.put("subject", subject);
+            emailPayload.put("htmlContent", htmlContent);
+
+            // Add attachment when provided
             if (attachmentPath != null) {
-                FileSystemResource attachment =
-                        new FileSystemResource(attachmentPath.toFile());
 
-                helper.addAttachment(
-                        attachmentPath.getFileName().toString(),
-                        attachment
+                byte[] fileBytes = Files.readAllBytes(attachmentPath);
+
+                String encodedFile =
+                        Base64.getEncoder().encodeToString(fileBytes);
+
+                emailPayload.put(
+                        "attachment",
+                        List.of(
+                                Map.of(
+                                        "name", attachmentPath
+                                                .getFileName()
+                                                .toString(),
+                                        "content", encodedFile
+                                )
+                        )
                 );
             }
 
-            mailSender.send(message);
+            String requestBody =
+                    objectMapper.writeValueAsString(emailPayload);
 
-        } catch (MessagingException | MailException exception) {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BREVO_API_URL))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("accept", "application/json")
+                    .header("api-key", apiKey)
+                    .header("content-type", "application/json")
+                    .POST(
+                            HttpRequest.BodyPublishers.ofString(requestBody)
+                    )
+                    .build();
 
-            exception.printStackTrace();
+            HttpResponse<String> response = httpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString()
+            );
+
+            if (response.statusCode() < 200
+                    || response.statusCode() >= 300) {
+
+                throw new IllegalStateException(
+                        "Brevo email API failed. HTTP Status: "
+                                + response.statusCode()
+                                + ", Response: "
+                                + response.body()
+                );
+            }
+
+        } catch (IOException exception) {
 
             throw new IllegalStateException(
-                    "Unable to send email notification", exception);
+                    "Unable to prepare or send email notification",
+                    exception
+            );
+
+        } catch (InterruptedException exception) {
+
+            Thread.currentThread().interrupt();
+
+            throw new IllegalStateException(
+                    "Email sending was interrupted",
+                    exception
+            );
         }
     }
 }
